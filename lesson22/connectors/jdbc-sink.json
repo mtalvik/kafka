@@ -1,0 +1,33 @@
+{
+  "_comment": "Confluent JDBC connector — NOT bundled with Apache Kafka. Unpack it plus the PostgreSQL JDBC driver into ./plugins/ (mounted to the plugin path) before registering. Consumes the schema-on flat topic; JDBC Sink cannot build a table from schemaless JSON.",
+  "name": "jdbc-sink",
+  "config": {
+    "connector.class": "io.confluent.connect.jdbc.JdbcSinkConnector",
+    "tasks.max": "1",
+    "topics": "postgres.inventory.customers.flat",
+
+    "connection.url": "jdbc:postgresql://localhost:5432/postgres",
+    "connection.user": "postgres",
+    "connection.password": "postgres",
+
+    "insert.mode": "upsert",
+    "pk.mode": "record_key",
+    "pk.fields": "id",
+    "delete.enabled": "true",
+    "auto.create": "true",
+    "auto.evolve": "true",
+    "table.name.format": "inventory.customers_sink",
+
+    "errors.tolerance": "all",
+    "errors.log.enable": "true",
+    "errors.log.include.messages": "true",
+    "errors.deadletterqueue.topic.name": "dlq_jdbc_sink",
+    "errors.deadletterqueue.topic.replication.factor": "1",
+    "errors.deadletterqueue.context.headers.enable": "true",
+
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "true",
+    "value.converter.schemas.enable": "true"
+  }
+}

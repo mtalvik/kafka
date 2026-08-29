@@ -1,0 +1,16 @@
+# Copy to client.properties and fill in the password. client.properties is
+# gitignored - the password never enters the repository.
+#
+# Same file, same principal, same reasoning as lessons 14-16: bob is the only
+# principal with Read on Group "*", and every service here is a consumer group.
+#
+# These are Spring property names, not raw Kafka client names, because
+# application.yml imports this file as Spring configuration rather than loading
+# it by hand. spring.kafka.properties.* is passed through to producer, consumer
+# and admin clients alike, which is what SASL settings need.
+
+spring.kafka.bootstrap-servers=localhost:9092
+
+spring.kafka.properties.security.protocol=SASL_PLAINTEXT
+spring.kafka.properties.sasl.mechanism=PLAIN
+spring.kafka.properties.sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="bob" password="REPLACE_ME";

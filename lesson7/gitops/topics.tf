@@ -262,3 +262,96 @@ resource "kafka_topic" "streams_papi_lab" {
     "retention.ms"   = "3600000" # 1 hour - lab data, throwaway
   }
 }
+
+# ---------------------------------------------------------------------------
+# lesson 17 Event-Driven Architecture lab topics (Spring for Apache Kafka).
+#
+# Naming breaks with earlier lessons on purpose: dotted, domain-shaped names
+# ("lesson17.order.created") instead of flat lab names. In EDA the topic name
+# IS the published contract - "<context>.<aggregate>.<fact>" is what other
+# teams read to decide whether to subscribe. Worth the inconsistency.
+#
+# Every name is past tense. A topic called lesson17.reserve.inventory would
+# be a command queue wearing an event topic's clothes, which is the
+# "Event as RPC" antipattern from the lecture.
+#
+# TWO partitions each. One would hide the thing that matters most here:
+# events are keyed by orderId, so all events for one order land on one
+# partition and stay ordered relative to each other, while different orders
+# process in parallel. With a single partition students cannot tell ordering
+# guarantees from accidental serialisation.
+#
+#   order.created                  : orders publishes; payments, inventory,
+#                                    audit and the Streams router all consume
+#                                    independently (Pub/Sub - one write, four
+#                                    consumer groups)
+#   payment.authorized|rejected    : payments publishes its decision as a
+#   inventory.reserved|rejected    : inventory does the same. Business
+#                                    failure is a FACT on its own topic, not
+#                                    an exception - that is why rejected has
+#                                    a topic at all
+#   order.confirmed|cancelled      : saga publishes the terminal decision
+#                                    after correlating the two above
+#   order.high-value|regular       : Kafka Streams router sinks
+# ---------------------------------------------------------------------------
+
+resource "kafka_topic" "eda_lab" {
+  for_each = toset([
+    "lesson17.order.created",
+    "lesson17.payment.authorized",
+    "lesson17.payment.rejected",
+    "lesson17.inventory.reserved",
+    "lesson17.inventory.rejected",
+    "lesson17.order.confirmed",
+    "lesson17.order.cancelled",
+    "lesson17.order.high-value",
+    "lesson17.order.regular",
+  ])
+
+  name               = each.key
+  partitions         = 2
+  replication_factor = 1
+
+  config = {
+    "cleanup.policy" = "delete"
+    "retention.ms"   = "3600000" # 1 hour - lab data, throwaway
+  }
+}
+
+# Dead letter topics.
+#
+# DeadLetterPublishingRecoverer resolves the destination as
+# "<source topic>.dlt" for whichever topic the failing listener was reading -
+# not just order.created. A listener on payment.authorized that throws needs
+# lesson17.payment.authorized.dlt to already exist, because bob has no
+# Cluster Create and auto-create is off. Declaring only the one DLT the demo
+# happens to exercise leaves the others as a trap for the first student who
+# breaks a different listener.
+#
+# Partition count MUST match the source topic. The recoverer copies
+# record.partition() into the destination, so a 1-partition DLT behind a
+# 2-partition source fails the send with an unknown partition.
+#
+# Longer retention than the sources: a DLT nobody reads within the hour is a
+# DLT that silently discarded the evidence.
+
+resource "kafka_topic" "eda_lab_dlt" {
+  for_each = toset([
+    "lesson17.order.created.dlt",
+    "lesson17.payment.authorized.dlt",
+    "lesson17.payment.rejected.dlt",
+    "lesson17.inventory.reserved.dlt",
+    "lesson17.inventory.rejected.dlt",
+    "lesson17.order.confirmed.dlt",
+    "lesson17.order.cancelled.dlt",
+  ])
+
+  name               = each.key
+  partitions         = 2
+  replication_factor = 1
+
+  config = {
+    "cleanup.policy" = "delete"
+    "retention.ms"   = "86400000" # 1 day - failures outlive the lab session
+  }
+}

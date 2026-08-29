@@ -1,0 +1,136 @@
+# ---------------------------------------------------------------------------
+# Lesson 17 - EDA with Spring for Apache Kafka.
+#
+# Ported to the course cluster: KRaft 4.3.0, single node, SASL/PLAIN, topics
+# and ACLs owned by Terraform in lesson7/gitops.
+# ---------------------------------------------------------------------------
+
+spring:
+  application:
+    name: eda-demo
+
+  # SASL block and bootstrap.servers live outside the repo. The gradle tasks
+  # pass the absolute path as -Dclient.properties.path; the fallback lets the
+  # app start from an IDE with the file next to build.gradle.
+  config:
+    import: "file:${client.properties.path:client.properties}"
+
+  kafka:
+    admin:
+      # Terraform owns every topic. Without this, Spring's admin client tries
+      # to reconcile topics at startup - and bob has no Cluster Create, so it
+      # would fail loudly on a cluster where nothing is missing anyway.
+      #
+      # The original had this true plus a KafkaTopicsConfig class with ten
+      # NewTopic beans. Both are gone. The Streams router still creates its own
+      # internal topics, which is a different thing and is covered by the
+      # prefixed Create grant on "lesson17".
+      auto-create: false
+
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
+      # Stable, NOT "${app.instance-name}-${random.uuid}-" as in the original.
+      #
+      # Two reasons, and the second is the one that bites immediately:
+      #   1. transactional.id exists to fence zombies across restarts. A fresh
+      #      random id every start means there is nothing to fence.
+      #   2. bob's TransactionalID grant is PREFIXED on "lesson17-". A random
+      #      id still matches that prefix, so this one would survive - but the
+      #      moment anyone changes the prefix, the failure is
+      #      TransactionalIdAuthorizationException, which names authorization
+      #      and says nothing about randomness. Ex4 in LAB.md puts the UUID
+      #      back on purpose.
+      transaction-id-prefix: lesson17-tx-
+
+      properties:
+        # Redundant since Kafka 3.0 (idempotence is the default, and a
+        # transactional producer forces it regardless). Stated because this is
+        # the lesson where a student reads the producer config to understand
+        # what a transaction implies.
+        enable.idempotence: true
+
+    consumer:
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+      # ErrorHandlingDeserializer wraps the real deserializer. Without it, a
+      # message that fails to deserialize throws inside the poll loop, before
+      # any listener code runs - so DefaultErrorHandler never sees it, the DLT
+      # recoverer never fires, and the container retries the same poison record
+      # forever. That is the "Infinite retry" antipattern arriving through the
+      # back door, in the one place the error handler cannot help.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+
+        # The original said "ru.otus.lesson-17.events". A hyphen cannot appear
+        # in a Java package name, so that value matched nothing and every typed
+        # consumer failed. Fixed here by the package rename to demo.*.
+        spring.json.trusted.packages: "demo.events"
+
+        # Without this the producer transactions above buy nothing observable:
+        # a read_uncommitted consumer sees records from transactions that later
+        # abort. Ex3 in LAB.md flips it to read_uncommitted to show the
+        # difference rather than assert it.
+        isolation.level: read_committed
+
+    listener:
+      ack-mode: record
+
+      # Honest naming, because the config alone invites the wrong conclusion:
+      # offsets are committed by the container, separately from the producer
+      # transaction inside the listener. A crash between the send and the
+      # commit redelivers the event and republishes its consequences. This is
+      # read-process-write WITHOUT exactly-once - which is exactly why
+      # DeduplicationStore is load-bearing and not decoration.
+      missing-topics-fatal: true
+
+server:
+  port: 8080
+
+app:
+  # payments rejects above this; streams routes high-value above the same
+  # number. Kept identical so one order can be traced through both paths.
+  reject-amount-threshold: 10000
+  high-value-threshold: 5000
+
+logging:
+  level:
+    root: warn
+    demo: info
+
+---
+# ---------------------------------------------------------------------------
+# streams profile - the Kafka Streams router, second JVM, port 8081.
+# ---------------------------------------------------------------------------
+spring:
+  config:
+    activate:
+      on-profile: streams
+
+  kafka:
+    streams:
+      # Doubles as the consumer group.id, the prefix of every internal topic,
+      # and - under exactly_once_v2 - the base of the transactional.id. All
+      # three are covered by the prefixed "lesson17" ACLs granted to bob.
+      application-id: lesson17-router
+
+      properties:
+        # Single-node broker. Changelog and repartition topics inherit this,
+        # and the default (-1 -> broker default -> 3) fails on one node. The
+        # recurring trap of this course.
+        replication.factor: 1
+
+        # Streams runs its own transactional producer. Same prefix, same ACL.
+        processing.guarantee: exactly_once_v2
+
+        state.dir: state/lesson17-router
+        commit.interval.ms: 1000
+
+        default.key.serde: org.apache.kafka.common.serialization.Serdes$StringSerde
+
+server:
+  port: 8081

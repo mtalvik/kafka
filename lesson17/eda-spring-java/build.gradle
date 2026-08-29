@@ -1,0 +1,101 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.0.4'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'demo'
+version = '1.0-SNAPSHOT'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+ext {
+    // Boot 4.0.4 ships spring-kafka 4.0.4, which is compiled against
+    // kafka-clients 4.0.0. Overriding kafka.version pulls clients and streams
+    // up to 4.3.0, so this project uses the same jars as lessons 14-16 and the
+    // same major version as the broker.
+    //
+    // If anything misbehaves during a lab session, dropping this line back to
+    // the Boot default is the first thing to try: spring-kafka 4.0.x is only
+    // tested against 4.0.0 clients, not 4.3.0.
+    ext['kafka.version'] = '4.3.0'
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.kafka:spring-kafka'
+
+    // Only the streams profile uses this, but there is one artifact and one
+    // classpath. The router config is @Profile("streams"), so nothing starts
+    // unless that profile is active.
+    implementation 'org.apache.kafka:kafka-streams'
+}
+
+// ---------------------------------------------------------------------------
+// Running the demo.
+//
+// The original starts SEVEN JVMs, one per Spring profile. That assumes a
+// developer laptop: seven Spring Boot processes plus a Gradle daemon will not
+// fit next to the broker on t3.small.
+//
+// This port runs TWO. Spring profiles are additive, so one JVM can be all six
+// request/response services at once - listeners, consumer groups and topics
+// behave identically, because a consumer group does not care which process it
+// lives in. The router stays separate: Kafka Streams brings its own threads,
+// RocksDB state and rebalance protocol, and sharing that heap is what actually
+// causes trouble.
+//
+//   gradle services --no-daemon    orders+payments+inventory+saga+
+//                                  notifications+audit   -> :8080
+//   gradle router   --no-daemon    streams               -> :8081
+//
+// Both need client.properties in this directory - copy client.properties.example
+// and fill in bob's password.
+//
+// Ex5 in LAB.md runs a THIRD instance with only the payments profile, to watch
+// the group rebalance rather than take it on faith:
+//
+//   gradle payments --no-daemon -Pport=8082
+// ---------------------------------------------------------------------------
+
+def profileTasks = [
+        services: 'orders,payments,inventory,saga,notifications,audit',
+        router  : 'streams',
+        payments: 'payments',
+]
+
+profileTasks.each { taskName, profiles ->
+    tasks.register(taskName, org.springframework.boot.gradle.tasks.run.BootRun) {
+        group = 'application'
+        description = "Run with profiles: ${profiles}"
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass = 'demo.EdaApplication'
+
+        systemProperty 'spring.profiles.active', profiles
+        systemProperty 'client.properties.path', file('client.properties').absolutePath
+
+        // Kafka logs its full effective config at INFO on startup. Six listener
+        // containers plus a producer is several thousand lines before the app
+        // is even ready, and the exercises rely on reading stdout.
+        systemProperty 'logging.level.root', 'warn'
+        systemProperty 'logging.level.demo', 'info'
+
+        if (project.hasProperty('port')) {
+            systemProperty 'server.port', project.property('port')
+        }
+
+        // Spring Boot needs more headroom than the bare Streams apps in lesson
+        // 16 (192m there). 320m covers the web stack plus six listener
+        // containers; the router gets less because it has no controllers, but
+        // note RocksDB allocates off-heap on top of this number.
+        jvmArgs = [taskName == 'router' ? '-Xmx256m' : '-Xmx320m']
+    }
+}

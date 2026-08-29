@@ -410,3 +410,102 @@ resource "kafka_acl" "bob_idempotent_write" {
   acl_operation       = "IdempotentWrite"
   acl_permission_type = "Allow"
 }
+
+# ---------------------------------------------------------------------------
+# Lesson 17 - Event-Driven Architecture with Spring for Apache Kafka
+#
+# Every service in the demo runs as bob. Unlike lessons 14-16, where a
+# Streams app was the only client, here bob is simultaneously:
+#
+#   - a transactional producer  (KafkaTemplate.executeInTransaction)
+#   - six consumer groups       (@KafkaListener, one group per service)
+#   - a Streams application     (the high-value/regular router)
+#
+# ONE prefixed grant covers all of it. "lesson17" with no separator is
+# deliberate: it matches both the dotted topic names (lesson17.order.created)
+# and the dashed internal ones (lesson17-router-...-changelog). Splitting it
+# into "lesson17." and "lesson17-" would be more precise and would double the
+# block for no security gain on a lab cluster.
+#
+# Read AND Write on everything, rather than per-topic direction: order.created
+# is a sink for orders, a source for payments/inventory/streams, and a source
+# for the DLT recoverer that writes order.created.dlt. Tracking direction per
+# topic here produces a wall of resources that still ends up granting both on
+# most of them.
+#
+# Create and Delete are for Streams internal topics only - the router builds
+# its own repartition/changelog topics at startup under the application.id.
+# The nine domain topics and seven DLTs are declared in topics.tf and must
+# NOT be creatable by the app: that is the whole point of turning off
+# spring.kafka.admin.auto-create and deleting the NewTopic beans.
+# ---------------------------------------------------------------------------
+
+locals {
+  eda_prefix_grants = toset(["Read", "Write", "Describe", "Create", "Delete"])
+}
+
+resource "kafka_acl" "bob_eda_topics" {
+  for_each = local.eda_prefix_grants
+
+  resource_name                = "lesson17"
+  resource_type                = "Topic"
+  resource_pattern_type_filter = "Prefixed"
+
+  acl_principal       = "User:bob"
+  acl_host            = "*"
+  acl_operation       = each.key
+  acl_permission_type = "Allow"
+}
+
+# TransactionalId.
+#
+# Two different mechanisms land on this same prefix, which is why it is worth
+# a comment rather than a copy of the lesson 16 block:
+#
+#   1. Spring's producer factory builds transactional.id as
+#      "<transaction-id-prefix><n>", and application.yml sets that prefix to
+#      "lesson17-<instance>-".
+#   2. Kafka Streams derives its own from application.id (lesson17-router).
+#
+# Both start with "lesson17-", so one prefixed grant covers producers and the
+# router alike.
+#
+# The OTUS original set transaction-id-prefix to
+# "${app.instance-name}-${random.uuid}-". On a cluster without ACLs that only
+# costs you zombie fencing. Here it fails outright on the first send, and the
+# error names TransactionalIdAuthorizationException rather than anything about
+# randomness - the same lesson 16 taught with application.id, arriving from a
+# different direction. The port pins the id; the lab asks students to put the
+# UUID back and read the exception.
+
+resource "kafka_acl" "bob_write_lesson17_txid" {
+  resource_name                = "lesson17-"
+  resource_type                = "TransactionalID"
+  resource_pattern_type_filter = "Prefixed"
+
+  acl_principal       = "User:bob"
+  acl_host            = "*"
+  acl_operation       = "Write"
+  acl_permission_type = "Allow"
+}
+
+resource "kafka_acl" "bob_describe_lesson17_txid" {
+  resource_name                = "lesson17-"
+  resource_type                = "TransactionalID"
+  resource_pattern_type_filter = "Prefixed"
+
+  acl_principal       = "User:bob"
+  acl_host            = "*"
+  acl_operation       = "Describe"
+  acl_permission_type = "Allow"
+}
+
+# Consumer groups: nothing added.
+#
+# The six listener groups (lesson17-payments, lesson17-inventory,
+# lesson17-saga, lesson17-notifications, lesson17-audit) and the Streams
+# group (lesson17-router) are all covered by bob's Read on Group "*" from the
+# shared section near the top of this file, granted back in lesson 7.
+#
+# Worth pointing at during the lab: alice does NOT have that grant, which is
+# why every Streams and listener exercise since lesson 14 has run as bob.

@@ -1,0 +1,66 @@
+# Runs on the kafka EC2 host (Docker on EC2 is fine; Mac Docker is not).
+# Postgres is bridged with a published port; Connect uses host networking so it reaches
+# the existing single-node broker at localhost:9092 and Postgres at localhost:5432.
+#
+# Prereq: `terraform apply` in lesson7/gitops (creates topics + bob ACLs) BEFORE `up`.
+# JDBC sink (§3 of the lab) is NOT bundled — drop the Confluent JDBC connector + the
+# PostgreSQL JDBC driver into ./plugins/ so it lands on the plugin path.
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: postgres
+    # wal_level=logical is required for logical decoding; it is a server param → set here.
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=4", "-c", "max_wal_senders=4"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/postgres-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  connect:
+    image: quay.io/debezium/connect:3.6
+    container_name: connect
+    network_mode: host          # → localhost:9092 (broker) and localhost:5432 (postgres)
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./plugins:/kafka/connect/community:ro   # Confluent JDBC connector + PG driver here
+    environment:
+      # --- worker identity / storage (Debezium image first-class envs) ---
+      BOOTSTRAP_SERVERS: localhost:9092
+      GROUP_ID: connect-lab
+      CONFIG_STORAGE_TOPIC: connect-configs
+      OFFSET_STORAGE_TOPIC: connect-offsets
+      STATUS_STORAGE_TOPIC: connect-status
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      # --- fit t3.small ---
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+      # --- worker properties (CONNECT_* → lowercased, _ → .) ---
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_REST_ADVERTISED_HOST_NAME: localhost
+      # SASL/PLAIN to the broker, as bob — worker + producer + consumer + admin clients:
+      CONNECT_SECURITY_PROTOCOL: SASL_PLAINTEXT
+      CONNECT_SASL_MECHANISM: PLAIN
+      CONNECT_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="bob" password="bob-pass";'
+      CONNECT_PRODUCER_SECURITY_PROTOCOL: SASL_PLAINTEXT
+      CONNECT_PRODUCER_SASL_MECHANISM: PLAIN
+      CONNECT_PRODUCER_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="bob" password="bob-pass";'
+      CONNECT_CONSUMER_SECURITY_PROTOCOL: SASL_PLAINTEXT
+      CONNECT_CONSUMER_SASL_MECHANISM: PLAIN
+      CONNECT_CONSUMER_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="bob" password="bob-pass";'
+      CONNECT_ADMIN_SECURITY_PROTOCOL: SASL_PLAINTEXT
+      CONNECT_ADMIN_SASL_MECHANISM: PLAIN
+      CONNECT_ADMIN_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="bob" password="bob-pass";'
