@@ -1,0 +1,28 @@
+# Source tier: PostgreSQL as system of record. Runs on the source node (its own node,
+# or alongside Connect on apps for the lab). Postgres is NOT a Kafka client — Debezium
+# on the Connect node reads its WAL over the network.
+#
+# wal_level=logical + a LOGIN REPLICATION role + a publication are the three prerequisites
+# for logical decoding; all set here / in postgres-init.sql.
+services:
+  postgres:
+    image: postgres:16
+    container_name: postgres
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=4", "-c", "max_wal_senders=4"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"   # published so the Connect node reaches it over the VPC
+    volumes:
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/postgres-init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:

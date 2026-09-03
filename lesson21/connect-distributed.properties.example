@@ -1,0 +1,40 @@
+# Connect worker — jookseb kafka EC2-l broker'i kõrval.
+# SASL/PLAIN localhost:9092 vastu, principal bob.
+# RF=1 — üksik-node broker. Vaikimisi RF=3 kukuks siin vaikselt.
+# Kopeeri -> connect-distributed.properties ja täida parool. .properties on gitignore'is.
+
+bootstrap.servers=localhost:9092
+group.id=connect-demo
+
+security.protocol=SASL_PLAINTEXT
+sasl.mechanism=PLAIN
+sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="bob" password="<BOB_PAROOL>";
+
+key.converter=org.apache.kafka.connect.json.JsonConverter
+value.converter=org.apache.kafka.connect.json.JsonConverter
+key.converter.schemas.enable=false
+value.converter.schemas.enable=false
+
+# Olekuteemad on Terraformiga ette loodud (lesson7/gitops), RF=1.
+config.storage.topic=connect-configs
+offset.storage.topic=connect-offsets
+status.storage.topic=connect-status
+config.storage.replication.factor=1
+offset.storage.replication.factor=1
+status.storage.replication.factor=1
+offset.flush.interval.ms=10000
+
+listeners=http://localhost:8083
+
+# Source-konnektorite producer vajab omaette SASL-konfi.
+producer.security.protocol=SASL_PLAINTEXT
+producer.sasl.mechanism=PLAIN
+producer.sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="bob" password="<BOB_PAROOL>";
+
+# Sink-konnektorite consumer samamoodi.
+consumer.security.protocol=SASL_PLAINTEXT
+consumer.sasl.mechanism=PLAIN
+consumer.sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="bob" password="<BOB_PAROOL>";
+
+# FileStream tuleb Kafkaga kaasa. Päris konnektorite jaoks:
+# plugin.path=/home/ec2-user/connect-plugins

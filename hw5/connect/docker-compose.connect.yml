@@ -1,0 +1,61 @@
+# Integration tier: Kafka Connect (Debezium 3.6) on the apps node.
+# Talks to the brokers over SASL_SSL (PLAIN over TLS) as principal `connect`, and to
+# PostgreSQL over the network. No host networking — this node is separate from the bus.
+#
+# PREREQ before `up`:
+#   1. Cluster built per LAB.md; topics + ACLs applied from ../gitops (RF=3, User:connect).
+#   2. Cluster truststore present on this node at ./ssl/truststore.jks (copied during
+#      cluster build — it holds only the CA). ssl.client.auth=none, so NO keystore needed.
+#   3. Set BROKERS and POSTGRES_HOST below to the real private addresses.
+#      (brokers resolve via /etc/hosts written by `aws-lab.sh hosts`.)
+services:
+  connect:
+    image: quay.io/debezium/connect:3.6
+    container_name: connect
+    ports:
+      - "8083:8083"
+    volumes:
+      - ./ssl/truststore.jks:/kafka/ssl/truststore.jks:ro
+      - ./plugins:/kafka/connect/community:ro
+    environment:
+      # --- worker identity / storage ---
+      BOOTSTRAP_SERVERS: kafka1:9092,kafka2:9092,kafka3:9092
+      GROUP_ID: connect-lab
+      CONFIG_STORAGE_TOPIC: connect-configs
+      OFFSET_STORAGE_TOPIC: connect-offsets
+      STATUS_STORAGE_TOPIC: connect-status
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_REST_ADVERTISED_HOST_NAME: apps
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx256m"   # t3.micro; Debezium FAQ: 256M heap handles <10k total columns (our table = 4 cols)
+
+      # --- internal topics already exist via Terraform at RF=3; match it ---
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: "3"
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: "3"
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: "3"
+
+      # --- SASL_SSL to the brokers, as `connect`, on all four client roles ---
+      # TLS: truststore only (CA). ssl.client.auth=none on the broker → no keystore.
+      CONNECT_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_SASL_MECHANISM: PLAIN
+      CONNECT_SSL_TRUSTSTORE_LOCATION: /kafka/ssl/truststore.jks
+      CONNECT_SSL_TRUSTSTORE_PASSWORD: changeit
+      CONNECT_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="connect" password="connect-pass";'
+
+      CONNECT_PRODUCER_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_PRODUCER_SASL_MECHANISM: PLAIN
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_LOCATION: /kafka/ssl/truststore.jks
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_PASSWORD: changeit
+      CONNECT_PRODUCER_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="connect" password="connect-pass";'
+
+      CONNECT_CONSUMER_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_CONSUMER_SASL_MECHANISM: PLAIN
+      CONNECT_CONSUMER_SSL_TRUSTSTORE_LOCATION: /kafka/ssl/truststore.jks
+      CONNECT_CONSUMER_SSL_TRUSTSTORE_PASSWORD: changeit
+      CONNECT_CONSUMER_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="connect" password="connect-pass";'
+
+      CONNECT_ADMIN_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_ADMIN_SASL_MECHANISM: PLAIN
+      CONNECT_ADMIN_SSL_TRUSTSTORE_LOCATION: /kafka/ssl/truststore.jks
+      CONNECT_ADMIN_SSL_TRUSTSTORE_PASSWORD: changeit
+      CONNECT_ADMIN_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="connect" password="connect-pass";'
