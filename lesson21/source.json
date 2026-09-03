@@ -1,0 +1,9 @@
+{
+  "name": "load",
+  "config": {
+    "connector.class": "FileStreamSource",
+    "tasks.max": "1",
+    "file": "/home/ec2-user/data/source.csv",
+    "topic": "data"
+  }
+}
